@@ -1,0 +1,72 @@
+; ============================================================================
+; Vesper ESP - Annotated Program Template
+;
+; A boilerplate with the standard patterns every lab program uses:
+;   - origin / sections / data definitions
+;   - printing a string (syscall 2) and a single char (syscall 1)
+;   - a subroutine with register preservation (CALL/RET, PUSH/POP)
+;   - a compare-and-branch pattern (no CMP in the ISA: SUB/XOR set FLAG_ZERO)
+;
+; Build and run:
+;   python3 vesper-gui/src/core/assembler.py my_prog.vsp -o my_prog.vspbin \
+;       --listing          # --listing shows the byte encoding of every line
+;   vesper-esp/build/vesper-esp-modular my_prog.vspbin
+;
+; Dialect rules (see VESPER_LANGUAGE_SPECIFICATION.md, "Implemented
+; Assembler Dialect"):
+;   - registers V0-V7 (R0-R7 aliases accepted), case-insensitive
+;   - immediates: 'mov v0, 66' or 'mov v0, #66'; 8-bit ops take 0-255
+;   - memory operands are direct 16-bit addresses only: [0x2000] or [label]
+;   - no CMP/DEC/INC, no register-indirect addressing, no macros
+; ============================================================================
+
+org 0x1000
+
+; ---------------------------------------------------------------------------
+; Data section: strings are raw bytes (no escape sequences) - terminate and
+; add newlines explicitly with numeric items. dw is 16-bit little-endian,
+; and 4 consecutive dw make one 64-bit slot (LOAD/STORE move qwords).
+; ---------------------------------------------------------------------------
+section .data
+    msg_ok   db "OK", 10
+    ok_len   equ 3
+    scratch  dw 0, 0, 0, 0        ; one 64-bit scratch slot
+    buffer   db 64 dup(0)         ; zeroed 64-byte buffer
+
+; ---------------------------------------------------------------------------
+; Code section
+; ---------------------------------------------------------------------------
+section .text
+start:
+    ; --- print a string: syscall 2, V1 = address, V2 = length ---
+    mov v0, 2
+    mov v1, msg_ok
+    mov v2, ok_len
+    syscall
+
+    ; --- call a subroutine ---
+    mov v0, 10
+    call double_it              ; v0 = 20
+
+    ; --- compare-and-branch: SUB leaves FLAG_ZERO set when v0 == 20 ---
+    sub v0, 20
+    jz match
+    jmp no_match
+match:
+    ; --- print a single char: syscall 1, V1 = character ---
+    mov v0, 1
+    mov v1, 'Y'
+    syscall
+no_match:
+
+    halt
+
+; ---------------------------------------------------------------------------
+; Subroutine pattern: preserve what you clobber, RET pops the return address
+; ---------------------------------------------------------------------------
+double_it:
+    push v1                     ; save caller's V1
+    mov v1, 2
+    mul v0, v1                  ; v0 *= 2 (dst *= src)
+    pop v1                      ; restore caller's V1
+    ret

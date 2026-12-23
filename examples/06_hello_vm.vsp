@@ -1,0 +1,39 @@
+; ============================================================================
+; Example 06 - Hello, VM!: console output two ways
+;
+; Opcodes:  MOV_IMM 0x01, SYSCALL 0x23, WRITE_PORT 0x20
+;
+; Key lessons:
+;   - syscall numbers go in V0 (arguments in V1/V2, result back in V0):
+;       1 = print char (V1 = character)
+;       2 = print string (V1 = addr16, V2 = length)
+;       3 = get time, 4 = get random
+;   - virtual port 0 (CONSOLE_OUT) writes the low byte of a register to the
+;     host console. WRITE_PORT uses the *next* register as data:
+;     'write_port v0' writes V1 to the port number in V0
+;   - strings are raw bytes; the newline (10) is emitted explicitly
+;
+; Expected result: prints "Hello, VM!" then "!" on its own line
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- method 1: the print-string syscall ---
+    mov v0, 2                ; VM_SYS_PRINT_STRING
+    mov v1, msg              ; label resolves to its absolute address
+    mov v2, 11               ; length, including the newline
+    syscall                  ; v0 <- bytes written (11)
+
+    ; --- method 2: one char at a time through virtual port 0 ---
+    mov v0, 0                ; port 0 = CONSOLE_OUT
+    mov v1, '!'              ; WRITE_PORT emits V1's low byte
+    write_port v0
+    mov v1, 10
+    write_port v0
+
+    halt
+
+section .data
+msg db "Hello, VM!", 10

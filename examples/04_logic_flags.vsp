@@ -1,0 +1,80 @@
+; ============================================================================
+; Example 04 - Logic Operations and Flags
+;
+; Opcodes:  AND_IMM 0x0D, AND_REG 0x0E, OR_IMM 0x0F, OR_REG 0x10,
+;           XOR_IMM 0x11, XOR_REG 0x12, NOT 0x13, SHL 0x14, SHR 0x15,
+;           SUB_IMM 0x07, JZ 0x17, JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons:
+;   - every logic op writes back to the destination register and updates
+;     FLAG_ZERO from the result; FLAG_CARRY gets the last bit shifted out
+;     by SHL/SHR (there is no JC, so carry is observed via documentation)
+;   - shift counts are masked to 0-63 by the hardware
+;   - XOR of a value with itself is the idiom for "compare two registers"
+;
+; Each check below verifies its op; any failure prints 'N' and halts.
+; Expected result: prints "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- AND: 0xF0 & 0x3C = 0x30 ---
+    mov v0, 0xF0
+    and v0, 0x3C
+    sub v0, 0x30
+    jnz fail
+
+    ; --- OR (register form): 0x50 | 0x0F = 0x5F ---
+    mov v0, 0x50
+    mov v1, 0x0F
+    or v0, v1
+    sub v0, 0x5F
+    jnz fail
+
+    ; --- XOR: 0xFF ^ 0x0F = 0xF0 ---
+    mov v0, 0xFF
+    xor v0, 0x0F
+    sub v0, 0xF0
+    jnz fail
+
+    ; --- XOR reg,reg as a compare idiom: v2 ^ v2 = 0 -> FLAG_ZERO ---
+    mov v2, 0x77
+    xor v2, v2
+    jnz fail                 ; must be zero here
+
+    ; --- NOT: ~~x = x (NOT twice restores the value) ---
+    mov v0, 0x5A
+    not v0
+    not v0
+    sub v0, 0x5A
+    jnz fail
+
+    ; --- SHL: 1 << 4 = 16 ---
+    mov v0, 1
+    shl v0, 4
+    sub v0, 16
+    jnz fail
+
+    ; --- SHR: 0x40 >> 2 = 0x10 ---
+    mov v0, 0x40
+    shr v0, 2
+    sub v0, 0x10
+    jnz fail
+
+    ; --- all logic checks passed ---
+    mov v0, 2                ; syscall 2 = print string (V1 = addr, V2 = len)
+    mov v1, msg
+    mov v2, 3
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+msg db "OK", 10

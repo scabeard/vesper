@@ -1,0 +1,49 @@
+; ============================================================================
+; Example 08 - Loopback NIC: NETWORK_WRITE / NETWORK_READ
+;
+; Opcodes:  NETWORK_WRITE 0x22, NETWORK_READ 0x21, MOV_IMM 0x01,
+;           MOV_REG 0x02, SUB_IMM 0x07, JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons:
+;   - the VM has a 1KB loopback ring buffer - a virtual NIC wired to itself,
+;     so anything written can be read back (the basis of the simulated C2)
+;   - 'network_write vX, [addr]' appends VX bytes from memory[addr] to the
+;     ring; 'network_read vX, [addr]' takes up to VX bytes out of it
+;   - both clamp to what fits / is available and write the ACTUAL byte count
+;     back into the register (and FLAG_ZERO tracks it) - always check it
+;
+; Expected result: prints "PING"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- transmit 4 bytes into the ring ---
+    mov v0, 4                ; byte count
+    network_write v0, [tx]   ; v0 <- bytes actually written
+    sub v0, 4
+    jnz fail                 ; short write should not happen on an empty ring
+
+    ; --- receive them back ---
+    mov v0, 16               ; max bytes to read
+    network_read v0, [rx]    ; v0 <- bytes actually read (4)
+    mov v2, v0               ; length argument for the print syscall
+    mov v0, 2
+    mov v1, rx
+    syscall                  ; prints "PING"
+
+    mov v0, 1
+    mov v1, 10
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+tx db "PING"
+rx db 16 dup(0)

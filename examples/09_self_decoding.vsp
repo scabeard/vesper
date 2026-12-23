@@ -1,0 +1,45 @@
+; ============================================================================
+; Example 09 - Self-Decoding Payload: ENCODE / DECODE (evasion range)
+;
+; Opcodes:  DECODE 0x84, ENCODE 0x83, MOV_IMM 0x01, SYSCALL 0x23
+;
+; Key lessons:
+;   - 'decode vX, [addr]' / 'encode vX, [addr]' apply the same in-place
+;     rotating-XOR transform to a memory region: VX = region length, the
+;     32-bit key is the low half of the NEXT register V(X+1)
+;       byte[i] ^= key & 0xFF ; key = ROR32(key, 1)
+;     (the same algorithm as vm_gsocket_encrypt_data and the Crypter tab's
+;     "Rotating XOR" mode)
+;   - the count register is consumed (the actual byte count is written
+;     back), so reload length AND key before every call
+;   - evasion-range instructions execute on the VM's separate evasion path
+;     and do not increment the cycle counter
+;
+; The .vspbin on disk contains only ciphertext: the string below was
+; pre-encrypted with key 0xBEEF. The VM decrypts it in memory, prints it,
+; then re-encrypts it before halting - a static scanner never sees the
+; plaintext, and neither does a post-mortem memory dump.
+;
+; Expected result: prints "Hello, VM!"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    mov v2, 11               ; region length
+    mov v3, 0xBEEF           ; key = low half of V3 (V2's successor)
+    decode v2, [msg]         ; plaintext exists in VM memory, and only now
+
+    mov v0, 2                ; VM_SYS_PRINT_STRING
+    mov v1, msg
+    syscall                  ; v2 still holds the length (11)
+
+    mov v2, 11               ; reload length (consumed) ...
+    mov v3, 0xBEEF           ; ... and key (schedule restarts from it)
+    encode v2, [msg]         ; re-encrypt after use (anti-forensics)
+    halt
+
+section .data
+; "Hello, VM!\n" XOR-encrypted with the rotating-XOR key 0xBEEF
+msg db 0xA7, 0x12, 0xD7, 0xB1, 0x81, 0xDB, 0xDB, 0x2B, 0xF3, 0x7E, 0x25

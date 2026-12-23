@@ -1,0 +1,83 @@
+; ============================================================================
+; Example 11 - Virtual File System: FILE_* opcodes (malware range)
+;
+; Opcodes:  FILE_CREATE 0x97, FILE_WRITE 0x99, FILE_READ 0x98,
+;           FILE_ENUM 0x9B, FILE_DELETE 0x9A, MOV_IMM 0x01, MOV_REG 0x02,
+;           ADD_IMM 0x05, SUB_IMM 0x07, JZ 0x17, JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons:
+;   - the VFS is a sandboxed in-memory simulation (8 files x 256 bytes);
+;     nothing touches the host disk - perfect for lab exercises
+;   - FILE_CREATE vX, [name]  -> VX <- handle (0-7), -1 on duplicate/full
+;   - FILE_WRITE/READ vX, [addr]: VX = handle, V(X+1) = length/max,
+;     VX <- bytes actually moved - the handle register is CONSUMED, so
+;     save it and reload before every call
+;   - FILE_ENUM vX, [dest]: VX = max bytes; writes newline-separated names
+;   - testing for -1: 'not vX' yields 0 exactly when VX was all-ones (-1),
+;     so NOT + JZ is the idiom (ADD would take the carry path instead)
+;
+; Expected result: prints "HELLO", then the VFS listing ("note.txt"),
+;                  then "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- create and stage a file ---
+    file_create v0, [fname]  ; v0 <- handle
+    mov v5, v0               ; save the handle across count-consuming calls
+    not v0                   ; 0 exactly when the handle was -1 (dup/full)
+    jz fail
+    mov v0, v5               ; restore the handle
+
+    mov v1, 5                ; length goes in V(handle+1)
+    file_write v0, [fdata]   ; v0 <- bytes written
+    sub v0, 5
+    jnz fail
+
+    ; --- read it back and print it ---
+    mov v0, v5               ; reload the handle
+    mov v1, 16               ; max bytes to read
+    file_read v0, [fbuf]     ; v0 <- bytes read into fbuf
+    mov v2, v0
+    mov v0, 2
+    mov v1, fbuf
+    syscall                  ; prints "HELLO"
+    mov v0, 1
+    mov v1, 10
+    syscall
+
+    ; --- enumerate the VFS ---
+    mov v0, 64               ; max bytes
+    file_enum v0, [flist]    ; newline-separated names -> flist
+    mov v2, v0
+    mov v0, 2
+    mov v1, flist
+    syscall                  ; prints "note.txt\n"
+
+    ; --- delete, then confirm a second delete reports "missing" (-1) ---
+    file_delete v0, [fname]  ; v0 <- 0 on success
+    jnz fail
+    file_delete v0, [fname]  ; v0 <- -1 (already gone)
+    not v0                   ; 0 exactly when v0 was -1
+    jnz fail
+
+    mov v0, 2
+    mov v1, okmsg
+    mov v2, 3
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+fname db "note.txt", 0
+fdata db "HELLO"
+fbuf  db 16 dup(0)
+flist db 64 dup(0)
+okmsg db "OK", 10

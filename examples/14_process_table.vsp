@@ -1,0 +1,62 @@
+; ============================================================================
+; Example 14 - Process Manipulation: PROC_* opcodes (malware range)
+;
+; Opcodes:  PROC_CREATE 0x9C, PROC_INJECT 0x9D, PROC_ENUM 0x9E,
+;           PROC_KILL 0x9F, MOV_IMM 0x01, MOV_REG 0x02, ADD_IMM 0x05,
+;           SUB_IMM 0x07, OR_IMM 0x0F, JZ 0x17, JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons (virtual process table, 8 slots - the only host side effect
+; is PROC_ENUM's ps-style console printout):
+;   - PROC_CREATE vX, [name] -> VX <- pid, -1 on duplicate/full
+;   - PROC_INJECT vX, [payload]: VX = pid, V(X+1) = length; only the
+;     target's injected byte count grows (a simulation, not real injection)
+;   - PROC_ENUM vX prints the process table, VX <- process count
+;   - PROC_KILL vX: VX = pid, VX <- 0 on success, -1 if missing
+;
+; Expected result: PROC_ENUM prints the table (1 process, then 0), then "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- spawn a virtual process ---
+    proc_create v0, [pname]  ; v0 <- pid
+    mov v5, v0               ; save the pid
+    not v0                   ; 0 exactly when the pid was -1 (dup/full)
+    jz fail
+    mov v0, v5               ; restore the pid
+
+    ; --- simulate injecting an 8-byte payload into it ---
+    mov v1, 8                ; length goes in V(pid+1)
+    proc_inject v0, [payload]
+
+    ; --- enumerate: table must show exactly one process ---
+    proc_enum v6             ; prints the ps-style table; v6 <- count
+    sub v6, 1
+    jnz fail
+
+    ; --- kill it and confirm the table is empty ---
+    mov v0, v5               ; reload the pid
+    proc_kill v0             ; v0 <- 0 on success
+    jnz fail
+    proc_enum v6             ; prints the (now empty) table
+    or v6, 0
+    jnz fail
+
+    mov v0, 2
+    mov v1, okmsg
+    mov v2, 3
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+pname   db "explorer.exe", 0
+payload db 0xDE, 0xAD, 0xBE, 0xEF, 0xC0, 0xDE, 0xF0, 0x0D
+okmsg   db "OK", 10

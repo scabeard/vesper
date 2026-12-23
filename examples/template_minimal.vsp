@@ -1,0 +1,18 @@
+; ============================================================================
+; Vesper ESP - Minimal Program Template
+;
+; The smallest skeleton that assembles and runs on the real VM. Copy this
+; file and fill in the marked spot.
+;
+; Build and run:
+;   python3 vesper-gui/src/core/assembler.py my_prog.vsp -o my_prog.vspbin
+;   vesper-esp/build/vesper-esp-modular my_prog.vspbin
+; ============================================================================
+
+org 0x1000                  ; the VM loader maps programs at PROGRAM_LOAD_ADDR
+
+section .text
+start:
+    ; your code here
+
+    halt                    ; every program must end with HALT (0xFF)

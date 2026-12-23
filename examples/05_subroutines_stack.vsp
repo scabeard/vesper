@@ -1,0 +1,75 @@
+; ============================================================================
+; Example 05 - Subroutines and the VM Stack
+;
+; Opcodes:  CALL 0x19, RET 0x1A, PUSH 0x1B, POP 0x1C,
+;           PUSH_ALL 0x1D, POP_ALL 0x1E, MOV_IMM 0x01, ADD_IMM 0x05,
+;           SUB_IMM 0x07, JZ 0x17, JNZ 0x18, JMP 0x16, SYSCALL 0x23
+;
+; Key lessons:
+;   - CALL pushes the return address onto the VM stack (0x8000-0x83FF,
+;     grows downward) and jumps; RET pops it back into the PC
+;   - nested calls work because each CALL pushes its own return address
+;   - PUSH/POP move one register; PUSH_ALL/POP_ALL save V0-V7 (popped in
+;     reverse order); POP also updates FLAG_ZERO
+;   - convention: a subroutine preserves every register it clobbers
+;
+; Expected result: prints "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- nested calls: add_seven calls two sub-subroutines ---
+    mov v0, 0
+    call add_seven           ; v0 = 7
+    call add_seven           ; v0 = 14
+
+    ; --- PUSH/POP preserves a value across a clobber ---
+    push v0
+    mov v0, 0                ; clobber
+    pop v0                   ; restored to 14 (POP updates FLAG_ZERO)
+    sub v0, 14
+    jnz fail
+
+    ; --- PUSH_ALL/POP_ALL preserve the whole register file ---
+    mov v0, 14
+    mov v7, 99
+    push_all
+    mov v0, 0                ; clobber everything...
+    mov v7, 0
+    pop_all                  ; ...and restore it all
+    sub v7, 99
+    jnz fail
+    sub v0, 14
+    jnz fail
+
+    ; --- success ---
+    mov v0, 2
+    mov v1, msg
+    mov v2, 3
+    syscall
+    halt
+
+; --- subroutine with nesting: CALL inside CALL --------------------------
+add_seven:
+    call add_three
+    call add_four
+    ret
+
+add_three:
+    add v0, 3
+    ret
+
+add_four:
+    add v0, 4
+    ret
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+msg db "OK", 10

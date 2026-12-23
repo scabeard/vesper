@@ -1,0 +1,53 @@
+; ============================================================================
+; Example 02 - Data Movement: MOV / LOAD / STORE, data definitions,
+;              little-endian layout, and compare-without-CMP
+;
+; Opcodes:  MOV_IMM 0x01, MOV_REG 0x02, LOAD 0x03, STORE 0x04,
+;           AND_IMM 0x0D, SUB_IMM 0x07, JZ 0x17, JMP 0x16, SYSCALL 0x23
+;
+; Key lessons:
+;   - LOAD/STORE move a full 64-bit qword between a register and memory
+;   - dw emits 16-bit little-endian words; db emits raw bytes; N dup(x) repeats
+;   - there is no CMP: SUB/AND/XOR set FLAG_ZERO, JZ/JNZ test it
+;
+; Expected result: prints "Y" (round-trip and endianness checks pass)
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- 64-bit store/load round-trip ---
+    mov v0, 0x1234
+    store [slot], v0         ; memory[slot] <- v0 (qword)
+    load v1, [slot]          ; v1 <- memory[slot]
+    mov v2, 0x1234
+    sub v1, v2               ; v1 = 0 iff the round-trip preserved the value
+    jnz fail
+
+    ; --- little-endian proof: dw 4444 stores 5C 12 ---
+    load v3, [port]          ; qword load; low word is 4444 = 0x115C
+    and v3, 0xFF             ; keep only the low byte -> 0x5C
+    sub v3, 0x5C             ; zero iff the low byte came first (little-endian)
+    jnz fail
+
+    ; --- success: print 'Y' + newline (syscall 1 = print char, V1 = char) ---
+    mov v0, 1
+    mov v1, 'Y'
+    syscall
+    mov v0, 1
+    mov v1, 10
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+slot     dw 0, 0, 0, 0       ; one 64-bit scratch slot
+port     dw 4444             ; bytes in memory: 5C 12 (little-endian)
+greeting db "Hi", 0          ; raw bytes + explicit terminator
+pattern  db 8 dup(0xAA)      ; 8 repeated bytes

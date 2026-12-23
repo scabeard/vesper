@@ -1,0 +1,57 @@
+; ============================================================================
+; Example 10 - Timing Noise: JUNK / DELAY / GET_TIME (evasion + system)
+;
+; Opcodes:  JUNK 0x85, DELAY 0x86, GET_TIME 0x24, MOV_IMM 0x01,
+;           SUB_IMM 0x07, SUB_REG 0x08, JZ 0x17, JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons:
+;   - JUNK draws a PRNG value and burns 1-16 dummy ALU iterations on a
+;     scratch host register: no VM register, memory or flags change - the
+;     only observable effect is timing noise that desynchronizes tracers
+;   - 'delay N' busy-waits N*4096 + 0-4095 PRNG-jitter iterations, so the
+;     same instruction never takes exactly the same time twice
+;   - GET_TIME reads the 64-bit CPU timestamp counter into a register -
+;     the building block for anti-debug timing checks (single-stepping
+;     through a debugger inflates the delta massively)
+;   - evasion-path instructions do not increment the cycle counter, so
+;     JUNK/DELAY are invisible to port 4 (CYCLES) - verify with example 07
+;
+; The program proves the canary register survives JUNK/DELAY and that time
+; advanced. Expected result: prints "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    mov v5, 0x42             ; canary value
+    get_time v6              ; t0
+
+    junk                     ; timing noise: no architectural state change
+    delay 10                 ; ~40960 + jitter busy-wait iterations
+    junk
+
+    get_time v7              ; t1
+
+    ; --- the canary must be untouched ---
+    sub v5, 0x42
+    jnz fail
+
+    ; --- time must have advanced ---
+    sub v7, v6
+    jz fail
+
+    mov v0, 2
+    mov v1, msg
+    mov v2, 3
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+msg db "OK", 10

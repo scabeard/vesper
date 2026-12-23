@@ -1,0 +1,78 @@
+; ============================================================================
+; Example 07 - Virtual Ports: the VM's sensor map
+;
+; Opcodes:  READ_PORT 0x1F, MOV_IMM 0x01, MOV_REG 0x02, SUB_IMM 0x07,
+;           SUB_REG 0x08, OR_IMM 0x0F, JZ 0x17, JNZ 0x18, SYSCALL 0x23
+;
+; Virtual port map (op_io.asm):
+;   0  CONSOLE_OUT   write   low byte of data -> host stdout
+;   1  TIMER         read    64-bit CPU timestamp (rdtsc)
+;   2  RANDOM        read    next PRNG value
+;   3  MEM_FREE      read    free virtual memory bytes
+;   4  CYCLES        read    executed cycle count
+;   5  LAST_OPCODE   read    last executed opcode byte
+;
+; 'read_port vX' replaces VX with the value read from the port number in VX.
+; Reads from unconnected ports return 0; writes to them are ignored.
+;
+; Each check below verifies one port's documented behavior; any failure
+; prints 'N' and halts.
+; Expected result: prints "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- port 5: LAST_OPCODE returns the last executed opcode byte ---
+    ; read_port is 0x1F, so right after it executes the port must say 0x1F
+    mov v0, 5
+    read_port v0
+    sub v0, 0x1F
+    jnz fail
+
+    ; --- port 3: MEM_FREE is nonzero on a fresh VM ---
+    mov v0, 3
+    read_port v0
+    or v0, 0                 ; OR updates FLAG_ZERO from the value
+    jz fail
+
+    ; --- port 4: CYCLES counts executed instructions (nonzero by now) ---
+    mov v0, 4
+    read_port v0
+    or v0, 0
+    jz fail
+
+    ; --- port 1: TIMER (rdtsc) advances between two reads ---
+    mov v0, 1
+    read_port v0
+    mov v1, v0               ; t0
+    mov v0, 1
+    read_port v0             ; t1
+    sub v0, v1               ; zero only if time stood still
+    jz fail
+
+    ; --- port 2: RANDOM yields a fresh PRNG value on each read ---
+    mov v0, 2
+    read_port v0
+    mov v1, v0               ; r0
+    mov v0, 2
+    read_port v0             ; r1
+    sub v0, v1               ; consecutive PRNG values differ
+    jz fail
+
+    ; --- all ports behaved as documented ---
+    mov v0, 2
+    mov v1, msg
+    mov v2, 3
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+msg db "OK", 10

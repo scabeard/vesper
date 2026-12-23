@@ -1,0 +1,12 @@
+# Build artifacts
+build/
+*.o
+*.vspbin
+
+# Compiled C reference demo binary (source: vesper-esp/demo/virtual_esp_demo.c)
+vesper-esp/demo/virtual_esp_demo
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -1,0 +1,59 @@
+; ============================================================================
+; Example 12 - Loopback C2: SOCKET_* opcodes (malware range)
+;
+; Opcodes:  SOCKET_CREATE 0x93, SOCKET_CONNECT 0x94, SOCKET_SEND 0x95,
+;           SOCKET_RECV 0x96, MOV_IMM 0x01, MOV_REG 0x02, SUB_IMM 0x07,
+;           JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons:
+;   - sockets are a sandboxed loopback simulation: SOCKET_CONNECT validates
+;     the host string and always succeeds (it's a lab), and SEND/RECV move
+;     bytes through the socket's own 256-byte queue - so a beacon reads
+;     back exactly what it sent
+;   - SOCKET_CREATE vX, proto -> VX <- handle (0-3)
+;     protocols: 0 = TCP, 1 = UDP, 2 = HTTP, 3 = DNS
+;   - SOCKET_SEND/RECV vX, [addr]: VX = handle, V(X+1) = length/max,
+;     VX <- bytes actually moved - the handle register is CONSUMED
+;
+; Expected result: prints "PING" (our own beacon, received back)
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- allocate and connect a virtual TCP socket ---
+    socket_create v2, 0      ; v2 <- handle (protocol 0 = TCP)
+    mov v5, v2               ; save the handle
+    socket_connect v2, [host]; simulated connect to the C2 host string
+
+    ; --- beacon out: queue 4 bytes ---
+    mov v2, v5               ; reload handle
+    mov v3, 4                ; length goes in V(handle+1)
+    socket_send v2, [c2msg]  ; v2 <- bytes queued
+    sub v2, 4
+    jnz fail
+
+    ; --- read the beacon back (loopback) and print it ---
+    mov v2, v5
+    mov v3, 16               ; max bytes
+    socket_recv v2, [c2buf]  ; v2 <- bytes received
+    mov v0, 2
+    mov v1, c2buf
+    syscall                  ; v2 already holds the length: prints "PING"
+
+    mov v0, 1
+    mov v1, 10
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+host  db "198.51.100.23", 0  ; TEST-NET-2: documentation-only C2 address
+c2msg db "PING"
+c2buf db 16 dup(0)

@@ -1,0 +1,49 @@
+; ============================================================================
+; Example 15 - AES-256-CBC Round-trip: real crypto in the VM (malware range)
+;
+; Opcodes:  AES_INIT 0xA0, AES_ENCRYPT 0xA1, AES_DECRYPT 0xA2,
+;           MOV_IMM 0x01, SYSCALL 0x23
+;
+; Key lessons:
+;   - this is REAL cryptography, not a simulation: AES-256 in CBC mode with
+;     a zero IV, implemented from scratch in NASM and verified byte-identical
+;     to a FIPS-197 reference implementation
+;   - 'aes_init vX' expands the 32-byte key at address VX into the module
+;     context; 'aes_encrypt/decrypt vX, [addr]' crypt VX bytes in place,
+;     rounded DOWN to a 16-byte multiple (use exact block multiples)
+;   - the message below is exactly 32 bytes = 2 AES blocks
+;
+; Expected result: prints "AES-256-CBC DEMO | ROUNDTRIP OK!"
+; (the recovered plaintext, proving encrypt -> decrypt is lossless)
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    mov v0, aeskey
+    aes_init v0              ; expand the 32-byte key
+
+    mov v0, 32               ; 32 bytes = 2 blocks
+    aes_encrypt v0, [msg]    ; ciphertext in place (memory dump sees gibberish)
+
+    mov v0, 32
+    aes_decrypt v0, [msg]    ; and back to plaintext
+
+    mov v0, 2                ; print the recovered plaintext
+    mov v1, msg
+    mov v2, 32
+    syscall
+    mov v0, 1
+    mov v1, 10
+    syscall
+    halt
+
+section .data
+; 32-byte AES-256 key (bytes 0x00-0x1F - a lab key, never use in the wild)
+aeskey db 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
+       db 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
+       db 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17
+       db 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
+; exactly 32 bytes (2 AES blocks):
+msg db "AES-256-CBC DEMO | ROUNDTRIP OK!"

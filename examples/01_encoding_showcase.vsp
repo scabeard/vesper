@@ -1,0 +1,46 @@
+; ============================================================================
+; Example 01 - Encoding Showcase: how Vesper opcodes are built
+;
+; One instruction per encoding format, with the exact bytes the assembler
+; emits shown in the comments. Assemble with --listing and compare:
+;
+;   python3 vesper-gui/src/core/assembler.py 01_encoding_showcase.vsp \
+;       -o 01.vspbin --listing
+;
+; Encoding formats (isa_spec.py / isa_config.asm):
+;   NONE     [op]                        1 byte
+;   R        [op] [reg]                  2 bytes
+;   IMM8     [op] [imm8]                 2 bytes
+;   R_IMM8   [op] [reg] [imm8]           3 bytes
+;   R_IMM16  [op] [reg] [imm16-le]       4 bytes
+;   R_R      [op] [src] [dst]            3 bytes
+;   R_ADDR16 [op] [reg] [addr16-le]      4 bytes
+;   ADDR16   [op] [addr16-le]            3 bytes
+;
+; The assembler picks the opcode variant from the operand types: 'mov v0, 66'
+; selects MOV_IMM (0x01), 'mov v1, v0' selects MOV_REG (0x02).
+;
+; Expected result: VM halted.  V0 = 74, V2 = 74
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    nop                      ; 00               NONE
+    mov v0, 66               ; 01 00 42 00      R_IMM16   (66 = 0x42, LE)
+    mov v1, v0               ; 02 00 01         R_R       [op][src][dst]
+    add v0, 8                ; 05 00 08         R_IMM8
+    store [scratch], v0      ; 04 00 <addr16>   R_ADDR16  (either operand order)
+    load v2, [scratch]       ; 03 02 <addr16>   R_ADDR16
+    not v2                   ; 13 02            R
+    not v2                   ; 13 02            (second NOT restores v2)
+    delay 1                  ; 86 01            IMM8
+    jmp done                 ; 16 <addr16>      ADDR16    (jump over the data)
+
+section .data
+scratch dw 0, 0, 0, 0        ; one 64-bit slot (LOAD/STORE move qwords)
+
+section .text
+done:
+    halt                     ; FF               NONE  -> V0 = 74, V2 = 74

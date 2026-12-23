@@ -1,0 +1,56 @@
+; ============================================================================
+; Example 16 - Teaching-sized RSA: RSA_INIT / RSA_ENCRYPT / RSA_DECRYPT
+;
+; Opcodes:  RSA_INIT 0xA3, RSA_ENCRYPT 0xA4, RSA_DECRYPT 0xA5,
+;           MOV_IMM 0x01, LOAD 0x03, SUB_IMM 0x07, JNZ 0x18, SYSCALL 0x23
+;
+; Key lessons:
+;   - real math, teaching size: 'rsa_init vX' loads three qwords
+;     [n, e, d] from address VX; rsa_encrypt/decrypt replace each 8-byte
+;     block m (< n) with m^e mod n (or m^d mod n) via square-and-multiply
+;     modexp with 128-bit intermediates
+;   - the classic textbook key: p = 61, q = 53 -> n = 3233,
+;     e = 17, d = 2753  (17 * 2753 = 1 mod 3120)
+;   - there is no dq directive: 4 consecutive dw (16-bit little-endian)
+;     build one qword
+;   - 'rsa_encrypt vX, [addr]': VX = number of 8-byte blocks
+;
+; Expected result: prints "Y" (the block round-trips to 'A' = 65)
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    mov v0, rsakey
+    rsa_init v0              ; load [n, e, d]
+
+    mov v0, 1                ; one 8-byte block
+    rsa_encrypt v0, [block]  ; block <- 65^17 mod 3233 = 2790
+    mov v0, 1
+    rsa_decrypt v0, [block]  ; block <- 2790^2753 mod 3233 = 65
+
+    load v0, [block]         ; qword load of the decrypted block
+    sub v0, 65               ; zero iff we recovered 'A'
+    jnz fail
+
+    mov v0, 1
+    mov v1, 'Y'
+    syscall
+    mov v0, 1
+    mov v1, 10
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+; qwords as 4 dw each (little-endian): n, e, d
+rsakey dw 3233, 0, 0, 0      ; n = p * q = 61 * 53
+       dw 17, 0, 0, 0        ; e (public exponent)
+       dw 2753, 0, 0, 0      ; d (private exponent)
+block  db 'A', 0, 0, 0, 0, 0, 0, 0   ; m = 65 (< n)

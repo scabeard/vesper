@@ -1,0 +1,166 @@
+"""
+Vesper ESP Self-Decrypting Binary Packer (core)
+
+Packs assembled .vsp payloads into self-decrypting VM binaries:
+
+    [ DECODE stub (cleartext) ][ payload bytecode, rotating-XOR encrypted ]
+
+The stub is ordinary Vesper assembly - it rebuilds the 32-bit key in V1,
+runs the DECODE opcode (0x84) over the ciphertext region in place, then
+JMPs into the freshly decrypted bytecode. The encryption is the crypter's
+VM-native mode (XOR_ROT), byte-identical to the VM's DECODE/ENCODE opcodes
+and to vm_gsocket_encrypt_data - the shared algorithm that lets a
+host-side tool pack a binary that only the VM can unpack.
+
+Consumers:
+    - examples/pack_selfdecrypt.py  (CLI wrapper)
+    - core.vm_builder               ("Self-Decrypting VSP" output format)
+    - the GUI Builder tab
+
+Payload rules: no 'org' directive (the packer picks the load address) and
+clean assembly in the standard dialect.
+"""
+
+import re
+from dataclasses import dataclass
+from typing import Optional
+
+from .assembler import (
+    assemble, build_vsp_container, listing_text, LOADER_ORIGIN,
+)
+from .crypter import VesperCrypter, EncryptionAlgorithm
+
+DEFAULT_KEY = 0xDEADBEEF   # the crypter / VM g-socket default key
+_DB_PER_LINE = 12
+_ORG_RE = re.compile(r'^\s*org\b', re.IGNORECASE)
+
+
+@dataclass
+class PackResult:
+    """Everything the packer produced (used by the CLI, GUI and tests)."""
+    success: bool
+    error: Optional[str] = None
+    bytecode: bytes = b''           # raw stub + ciphertext (no VSP header)
+    container: bytes = b''          # final .vspbin contents (with header)
+    stub_source: str = ''
+    payload_bytecode: bytes = b''   # cleartext payload (for verification)
+    ciphertext: bytes = b''
+    key: int = 0
+    payload_origin: int = 0
+    stub_size: int = 0
+    listing: str = ''
+
+
+def _stub_instructions(payload_len: int, key: int) -> list:
+    """Stub body. The key is rebuilt in V1 (the key register for
+    'decode v0'); immediates are 16-bit, so a 32-bit key is assembled
+    from two halves with SHL/OR - a teaching moment in itself."""
+    hi, lo = (key >> 16) & 0xFFFF, key & 0xFFFF
+    lines = [
+        "stub:",
+        f"    mov v0, {payload_len}   ; ciphertext length",
+    ]
+    if hi:
+        lines += [
+            f"    mov v1, 0x{hi:04X}      ; key high half",
+            "    shl v1, 16",
+            f"    mov v2, 0x{lo:04X}      ; key low half",
+            "    or v1, v2             ; V1 = full 32-bit key",
+        ]
+    else:
+        lines.append(f"    mov v1, 0x{lo:04X}      ; 16-bit key")
+    lines += [
+        "    decode v0, [payload]  ; rotating-XOR in place (opcode 0x84)",
+        "    jmp payload           ; execute the decrypted bytecode",
+    ]
+    return lines
+
+
+def stub_size(key: int) -> int:
+    """Byte size of the stub instructions (determines the payload's
+    address). Sizes come from the encoding formats: R_IMM16=4, R_IMM8=3,
+    R_R=3, R_ADDR16=4, ADDR16=3."""
+    hi = (key >> 16) & 0xFFFF
+    key_bytes = 4 + 3 + 4 + 3 if hi else 4
+    return 4 + key_bytes + 4 + 3
+
+
+def _format_db(data: bytes) -> list:
+    return ["    db " + ", ".join(f"0x{b:02X}"
+                                  for b in data[i:i + _DB_PER_LINE])
+            for i in range(0, len(data), _DB_PER_LINE)]
+
+
+
+def pack(payload_source: str, key: int = DEFAULT_KEY) -> PackResult:
+    """Assemble, encrypt and stub-wrap a .vsp payload."""
+    if any(_ORG_RE.match(line) for line in payload_source.splitlines()):
+        return PackResult(
+            success=False,
+            error="payload must not contain an 'org' directive - the "
+                  "packer picks the load address")
+
+    # 1. Measure the payload (bytecode length is origin-independent).
+    probe = assemble(payload_source, origin=0)
+    if not probe.success:
+        return PackResult(success=False, error="payload does not assemble: "
+                          + "; ".join(probe.errors))
+    payload_len = len(probe.bytecode)
+    if payload_len == 0:
+        return PackResult(success=False, error="payload is empty")
+
+    # 2. The payload lands right after the stub instructions.
+    payload_origin = LOADER_ORIGIN + stub_size(key)
+
+    # 3. Assemble the payload at its runtime address so its internal
+    #    labels resolve correctly after the in-place decrypt.
+    payload = assemble(payload_source, origin=payload_origin)
+    if not payload.success:
+        return PackResult(success=False, error="payload reassembly failed: "
+                          + "; ".join(payload.errors))
+
+    # 4. Encrypt with the crypter's VM-native algorithm (identical to
+    #    what the VM's DECODE opcode will undo at runtime).
+    key_bytes = key.to_bytes(4, 'little')
+    enc = VesperCrypter().crypt(
+        payload.bytecode, key_bytes, EncryptionAlgorithm.XOR_ROT)
+    if not enc.success:
+        return PackResult(success=False, error=f"encryption failed: {enc.error}")
+
+    # 5. Generate and assemble the stub around the ciphertext.
+    stub_src = "\n".join(
+        ["; Auto-generated by core.packer - do not edit",
+         f"; key = 0x{key:08X}, payload = {payload_len} bytes "
+         f"at 0x{payload_origin:04X}",
+         "section .text"]
+        + _stub_instructions(payload_len, key)
+        + ["", "section .data", "payload:"]
+        + _format_db(enc.data)) + "\n"
+
+    stub = assemble(stub_src, origin=LOADER_ORIGIN)
+    if not stub.success:
+        return PackResult(success=False, error="stub assembly failed: "
+                          + "; ".join(stub.errors))
+
+    # 6. Guard against address-math drift: the stub's payload label must
+    #    be exactly where we assembled the payload for.
+    actual = stub.labels.get('payload')
+    if actual != payload_origin:
+        return PackResult(
+            success=False,
+            error=f"address math drift: stub drops payload at "
+                  f"0x{actual:04X}, payload assembled for "
+                  f"0x{payload_origin:04X}")
+
+    return PackResult(
+        success=True,
+        bytecode=stub.bytecode,
+        container=build_vsp_container(stub.bytecode),
+        stub_source=stub_src,
+        payload_bytecode=payload.bytecode,
+        ciphertext=enc.data,
+        key=key,
+        payload_origin=payload_origin,
+        stub_size=stub.labels['payload'] - LOADER_ORIGIN,
+        listing=listing_text(stub),
+    )

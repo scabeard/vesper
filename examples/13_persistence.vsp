@@ -1,0 +1,61 @@
+; ============================================================================
+; Example 13 - Persistence Mechanisms: INSTALL_PERSIST / CREATE_SERVICE /
+;              MODIFY_REGISTRY (malware range, sandboxed)
+;
+; Opcodes:  INSTALL_PERSIST 0x90, CREATE_SERVICE 0x91, MODIFY_REGISTRY 0x92,
+;           MOV_IMM 0x01, ADD_IMM 0x05, SUB_IMM 0x07, JZ 0x17, JNZ 0x18,
+;           SYSCALL 0x23
+;
+; Key lessons (all state is virtual - nothing touches the host):
+;   - INSTALL_PERSIST N sets bit N of an 8-bit autorun mask:
+;     V0 <- 0 (newly installed), 1 (already present), -1 (N > 7)
+;   - CREATE_SERVICE vX, [name] registers a virtual service:
+;     VX <- handle, -1 on duplicate/full
+;   - MODIFY_REGISTRY vX, [key] hashes the key path (FNV-1a) into a
+;     16-slot table: VX = value to store, VX <- slot number, -1 if full
+;   - results land in a register AND FLAG_ZERO tracks them, so a JZ/JNZ
+;     immediately after the call tests the outcome
+;   - testing for -1: 'not vX' yields 0 exactly when VX was all-ones (-1),
+;     so NOT + JZ is the idiom (ADD would take the carry path instead)
+;
+; Expected result: prints "OK"
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- autorun persistence: first install is new, second is a duplicate ---
+    install_persist 3        ; v0 <- 0 (newly installed)
+    jnz fail
+    install_persist 3        ; v0 <- 1 (already present)
+    sub v0, 1
+    jnz fail
+
+    ; --- virtual service registration ---
+    create_service v1, [svc] ; v1 <- handle, -1 on duplicate/full
+    not v1                   ; 0 exactly when v1 was -1
+    jz fail
+
+    ; --- virtual registry write: store value 0x42 under a Run key ---
+    mov v2, 0x42             ; value to store
+    modify_registry v2, [rkey] ; v2 <- slot (0-15), -1 if the table is full
+    not v2                   ; 0 exactly when v2 was -1
+    jz fail
+
+    mov v0, 2
+    mov v1, okmsg
+    mov v2, 3
+    syscall
+    halt
+
+fail:
+    mov v0, 1
+    mov v1, 'N'
+    syscall
+    halt
+
+section .data
+svc   db "VesperSvc", 0
+rkey  db "HKLM\Run\Vesper", 0   ; backslashes are literal (no escapes)
+okmsg db "OK", 10

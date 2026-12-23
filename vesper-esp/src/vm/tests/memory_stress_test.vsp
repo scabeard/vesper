@@ -1,0 +1,599 @@
+; ============================================================================
+; NOTE (December 2026): This program is written in the ASPIRATIONAL dialect
+; from the first half of VESPER_LANGUAGE_SPECIFICATION.md (CMP, DEC, INC,
+; register-indirect addressing, vm_* runtime calls). It does NOT assemble
+; with the implemented assembler (vesper-gui/src/core/assembler.py) and is
+; kept as spec-level pseudocode only. For runnable programs in the real
+; dialect, see the examples/ directory at the repository root.
+; ============================================================================
+; ============================================================================
+; Vesper ESP VM - Memory Stress Test Program
+; Test 1: Memory Management and Stability Validation
+; 
+; This program tests the VM's memory management capabilities including:
+; - Heap allocation and deallocation stress testing
+; - Stack operations and overflow protection
+; - Memory boundary validation
+; - Combined stress testing with mixed operations
+;
+; Expected Results:
+; - All 4 test phases should pass
+; - Memory statistics should show proper usage
+; - No crashes or segmentation faults
+; - Proper error handling validation
+; ============================================================================
+
+; Program header
+PROGRAM memory_stress_test
+VERSION 1.0
+AUTHOR "Virtual ESP Lab"
+
+; Data section
+SECTION .data
+    ; Test messages
+    test_header:       db "=== Vesper ESP VM - Memory Stress Test ===", 0
+    test_start:        db "Starting memory stress test...", 0
+    heap_test:         db "Testing heap allocation/deallocation...", 0
+    stack_test:        db "Testing stack operations...", 0
+    boundary_test:     db "Testing memory boundaries...", 0
+    stress_test:       db "Running stress test loop...", 0
+    test_complete:     db "Memory stress test completed successfully!", 0
+    test_failed:       db "Memory stress test FAILED!", 0
+    
+    ; Test patterns for verification
+    pattern1:          db "STRESS_TEST_PATTERN_1", 0
+    pattern2:          db "MEMORY_ALLOCATION_TEST", 0
+    pattern3:          db "STACK_OVERFLOW_PROTECTION", 0
+    
+    ; Memory configuration
+    heap_block_size:   dd 64          ; Size for heap stress test
+    stack_ops_count:   dd 100         ; Number of stack operations
+    boundary_size:     dd 1024        ; Size for boundary test
+    stress_ops_count:  dd 25          ; Number of combined operations
+    
+    ; Test counters
+    heap_success:      dd 0
+    stack_success:     dd 0
+    boundary_success:  dd 0
+    stress_success:    dd 0
+
+; Code section
+SECTION .text
+    ENTRY main
+
+main:
+    ; Print test header
+    LOAD V0, [test_header]
+    CALL print_string
+    
+    LOAD V0, [test_start]
+    CALL print_string
+    
+    ; Phase 1: Heap stress test
+    LOAD V0, [heap_test]
+    CALL print_string
+    
+    CALL test_heap_stress
+    CMP V0, #0
+    JNZ test_failure
+    
+    ; Phase 2: Stack stress test
+    LOAD V0, [stack_test]
+    CALL print_string
+    
+    CALL test_stack_stress
+    CMP V0, #0
+    JNZ test_failure
+    
+    ; Phase 3: Memory boundary test
+    LOAD V0, [boundary_test]
+    CALL print_string
+    
+    CALL test_memory_boundaries
+    CMP V0, #0
+    JNZ test_failure
+    
+    ; Phase 4: Combined stress test
+    LOAD V0, [stress_test]
+    CALL print_string
+    
+    CALL test_combined_stress
+    CMP V0, #0
+    JNZ test_failure
+    
+    ; Print success message
+    LOAD V0, [test_complete]
+    CALL print_string
+    
+    ; Print test summary
+    MOV V0, #4
+    CALL print_success_summary
+    
+    ; Print memory statistics
+    CALL print_memory_stats
+    
+    ; Exit successfully
+    MOV V0, #0
+    RET
+
+test_failure:
+    ; Print failure message
+    LOAD V0, [test_failed]
+    CALL print_string
+    
+    ; Exit with error
+    MOV V0, #1
+    RET
+
+; ============================================================================
+; Heap Stress Test Function
+; ============================================================================
+test_heap_stress:
+    PUSH_ALL
+    
+    ; Initialize success counter
+    MOV V1, #0
+    
+    ; Get number of allocations to test
+    LOAD V2, [stack_ops_count]
+    
+.heap_loop:
+    ; Check if we've done enough allocations
+    CMP V1, V2
+    JGE .heap_test_done
+    
+    ; Allocate memory block
+    LOAD V3, [heap_block_size]
+    CALL vm_alloc_heap
+    
+    ; Check if allocation succeeded
+    CMP V0, #0
+    JZ .heap_alloc_failed
+    
+    ; Store allocated address for verification
+    PUSH V0
+    
+    ; Write test pattern to allocated memory
+    MOV V4, V0                    ; Memory address
+    LOAD V5, [pattern1]           ; Pattern address
+    MOV V6, #21                   ; Pattern length
+    
+.write_pattern:
+    CMP V6, #0
+    JZ .pattern_written
+    
+    LOAD V7, [V5]                 ; Load byte from pattern
+    STORE [V4], V7                ; Store byte to allocated memory
+    
+    INC V4                        ; Move to next memory location
+    INC V5                        ; Move to next pattern location
+    DEC V6                        ; Decrement counter
+    JMP .write_pattern
+    
+.pattern_written:
+    ; Verify pattern was written correctly
+    MOV V4, V0                    ; Reset memory address
+    LOAD V5, [pattern1]           ; Reset pattern address
+    MOV V6, #21                   ; Reset pattern length
+    
+.verify_pattern:
+    CMP V6, #0
+    JZ .pattern_verified
+    
+    LOAD V7, [V4]                 ; Load byte from memory
+    LOAD V8, [V5]                 ; Load byte from pattern
+    
+    CMP V7, V8                    ; Compare bytes
+    JNZ .heap_write_failed
+    
+    INC V4                        ; Move to next memory location
+    INC V5                        ; Move to next pattern location
+    DEC V6                        ; Decrement counter
+    JMP .verify_pattern
+    
+.pattern_verified:
+    ; Pattern verified successfully
+    INC V1                        ; Increment success counter
+    JMP .heap_loop
+    
+.heap_alloc_failed:
+    ; Print allocation failure message
+    LOAD V0, [heap_alloc_failed_msg]
+    CALL print_string
+    MOV V0, V1
+    CALL print_number
+    CALL print_newline
+    JMP .heap_test_error
+    
+.heap_write_failed:
+    ; Print write verification failure
+    LOAD V0, [heap_write_failed_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .heap_test_error
+    
+.heap_test_error:
+    MOV V0, #1                    ; Return failure
+    POP_ALL
+    RET
+    
+.heap_test_done:
+    ; Check if all allocations succeeded
+    CMP V1, V2
+    JNE .heap_test_error
+    
+    ; Clean up heap
+    CALL vm_free_heap
+    
+    MOV V0, #0                    ; Return success
+    POP_ALL
+    RET
+
+; ============================================================================
+; Stack Stress Test Function
+; ============================================================================
+test_stack_stress:
+    PUSH_ALL
+    
+    ; Initialize success counter
+    MOV V1, #0
+    
+    ; Get number of stack operations
+    LOAD V2, [stack_ops_count]
+    
+.stack_loop:
+    ; Check if we've done enough operations
+    CMP V1, V2
+    JGE .stack_test_done
+    
+    ; Push test value onto stack
+    MOV V3, V1                    ; Use loop counter as test value
+    CALL vm_push_stack
+    
+    ; Pop value and verify
+    CALL vm_pop_stack
+    
+    ; Check if popped value matches what we pushed
+    CMP V0, V1
+    JNZ .stack_mismatch
+    
+    INC V1                        ; Increment success counter
+    JMP .stack_loop
+    
+.stack_mismatch:
+    ; Print stack mismatch error
+    LOAD V0, [stack_mismatch_msg]
+    CALL print_string
+    MOV V0, V1
+    CALL print_number
+    LOAD V0, [stack_mismatch_msg2]
+    CALL print_string
+    MOV V0, V0
+    CALL print_number
+    CALL print_newline
+    JMP .stack_test_error
+    
+.stack_test_error:
+    MOV V0, #1                    ; Return failure
+    POP_ALL
+    RET
+    
+.stack_test_done:
+    ; Check if all operations succeeded
+    CMP V1, V2
+    JNE .stack_test_error
+    
+    MOV V0, #0                    ; Return success
+    POP_ALL
+    RET
+
+; ============================================================================
+; Memory Boundary Test Function
+; ============================================================================
+test_memory_boundaries:
+    PUSH_ALL
+    
+    ; Initialize success counter
+    MOV V1, #0
+    
+    ; Test 1: Try to allocate more memory than available
+    MOV V2, #65536                ; Try to allocate entire memory
+    CALL vm_alloc_heap
+    
+    ; This should fail (return 0)
+    CMP V0, #0
+    JNZ .boundary_alloc_failed
+    
+    INC V1                        ; Increment success counter
+    
+    ; Test 2: Try reasonable allocation that should succeed
+    LOAD V2, [boundary_size]      ; Allocate 1KB
+    CALL vm_alloc_heap
+    
+    CMP V0, #0                    ; Check if allocation succeeded
+    JZ .boundary_alloc_failed
+    
+    ; Verify allocation is in valid range
+    CMP V0, #0x1000               ; Should be >= HEAP_START
+    JL .boundary_range_failed
+    
+    CMP V0, #0x7FFF               ; Should be < HEAP_END
+    JG .boundary_range_failed
+    
+    INC V1                        ; Increment success counter
+    
+    ; Test 3: Allocate multiple blocks and verify they don't overlap
+    MOV V2, #512
+    CALL vm_alloc_heap
+    MOV V3, V0                    ; Store first allocation
+    
+    MOV V2, #512
+    CALL vm_alloc_heap
+    MOV V4, V0                    ; Store second allocation
+    
+    ; Verify blocks don't overlap
+    CMP V3, V4
+    JE .boundary_overlap_failed
+    
+    INC V1                        ; Increment success counter
+    
+    ; Clean up
+    CALL vm_free_heap
+    
+    ; Check if all boundary tests passed
+    CMP V1, #3
+    JNE .boundary_test_failed
+    
+    MOV V0, #0                    ; Return success
+    POP_ALL
+    RET
+
+.boundary_alloc_failed:
+    LOAD V0, [boundary_alloc_failed_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .boundary_test_error
+
+.boundary_range_failed:
+    LOAD V0, [boundary_range_failed_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .boundary_test_error
+
+.boundary_overlap_failed:
+    LOAD V0, [boundary_overlap_failed_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .boundary_test_error
+
+.boundary_test_failed:
+    LOAD V0, [boundary_test_failed_msg]
+    CALL print_string
+    MOV V0, V1
+    CALL print_number
+    LOAD V0, [boundary_test_failed_msg2]
+    CALL print_string
+    CALL print_newline
+
+.boundary_test_error:
+    MOV V0, #1                    ; Return failure
+    POP_ALL
+    RET
+
+; ============================================================================
+; Combined Stress Test Function
+; ============================================================================
+test_combined_stress:
+    PUSH_ALL
+    
+    ; Initialize success counter
+    MOV V1, #0
+    
+    ; Get number of combined operations
+    LOAD V2, [stress_ops_count]
+    
+.combined_loop:
+    ; Check if we've done enough operations
+    CMP V1, V2
+    JGE .combined_test_done
+    
+    ; Allocate memory
+    MOV V3, #256
+    CALL vm_alloc_heap
+    CMP V0, #0
+    JZ .combined_alloc_failed
+    
+    ; Push allocation address to stack
+    MOV V3, V0
+    CALL vm_push_stack
+    
+    ; Pop and verify
+    CALL vm_pop_stack
+    CMP V0, V3
+    JNE .combined_mismatch
+    
+    ; Allocate another block
+    MOV V3, #128
+    CALL vm_alloc_heap
+    CMP V0, #0
+    JZ .combined_alloc_failed
+    
+    ; Write pattern
+    MOV V4, V0                    ; Memory address
+    LOAD V5, [pattern2]           ; Pattern address
+    MOV V6, #22                   ; Pattern length
+    
+.write_pattern2:
+    CMP V6, #0
+    JZ .pattern2_written
+    
+    LOAD V7, [V5]                 ; Load byte from pattern
+    STORE [V4], V7                ; Store byte to allocated memory
+    
+    INC V4                        ; Move to next memory location
+    INC V5                        ; Move to next pattern location
+    DEC V6                        ; Decrement counter
+    JMP .write_pattern2
+    
+.pattern2_written:
+    ; Verify pattern
+    MOV V4, V0                    ; Reset memory address
+    LOAD V5, [pattern2]           ; Reset pattern address
+    MOV V6, #22                   ; Reset pattern length
+    
+.verify_pattern2:
+    CMP V6, #0
+    JZ .pattern2_verified
+    
+    LOAD V7, [V4]                 ; Load byte from memory
+    LOAD V8, [V5]                 ; Load byte from pattern
+    
+    CMP V7, V8                    ; Compare bytes
+    JNZ .combined_pattern_failed
+    
+    INC V4                        ; Move to next memory location
+    INC V5                        ; Move to next pattern location
+    DEC V6                        ; Decrement counter
+    JMP .verify_pattern2
+    
+.pattern2_verified:
+    ; Pattern verified successfully
+    INC V1                        ; Increment success counter
+    JMP .combined_loop
+    
+.combined_alloc_failed:
+    LOAD V0, [combined_alloc_failed_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .combined_test_error
+    
+.combined_mismatch:
+    LOAD V0, [combined_mismatch_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .combined_test_error
+    
+.combined_pattern_failed:
+    LOAD V0, [combined_pattern_failed_msg]
+    CALL print_string
+    CALL print_newline
+    JMP .combined_test_error
+    
+.combined_test_error:
+    MOV V0, #1                    ; Return failure
+    POP_ALL
+    RET
+    
+.combined_test_done:
+    ; Check if all combined operations succeeded
+    CMP V1, V2
+    JNE .combined_test_error
+    
+    ; Clean up heap
+    CALL vm_free_heap
+    
+    MOV V0, #0                    ; Return success
+    POP_ALL
+    RET
+
+; ============================================================================
+; Memory Statistics Function
+; ============================================================================
+print_memory_stats:
+    PUSH_ALL
+    
+    LOAD V0, [memory_stats_msg]
+    CALL print_string
+    CALL print_newline
+    
+    ; Get memory information
+    CALL vm_get_memory_info
+    ; V0 = heap used, V1 = stack used, V2 = total free
+    
+    MOV V3, V0
+    LOAD V0, [heap_used_msg]
+    CALL print_string
+    MOV V0, V3
+    CALL print_number
+    LOAD V0, [bytes_msg]
+    CALL print_string
+    CALL print_newline
+    
+    MOV V3, V1
+    LOAD V0, [stack_used_msg]
+    CALL print_string
+    MOV V0, V3
+    CALL print_number
+    LOAD V0, [bytes_msg]
+    CALL print_string
+    CALL print_newline
+    
+    MOV V3, V2
+    LOAD V0, [free_memory_msg]
+    CALL print_string
+    MOV V0, V3
+    CALL print_number
+    LOAD V0, [bytes_msg]
+    CALL print_string
+    CALL print_newline
+    
+    POP_ALL
+    RET
+
+; ============================================================================
+; Helper Functions
+; ============================================================================
+print_string:
+    ; Input: V0 = string address
+    CALL vm_print_string
+    RET
+
+print_number:
+    ; Input: V0 = number to print
+    CALL vm_print_number
+    RET
+
+print_newline:
+    MOV V0, #10
+    CALL vm_print_char
+    RET
+
+print_success_summary:
+    ; Input: V0 = number of successful tests
+    MOV V1, V0
+    LOAD V0, [tests_passed_msg]
+    CALL print_string
+    MOV V0, V1
+    CALL print_number
+    LOAD V0, [tests_out_of_4_msg]
+    CALL print_string
+    CALL print_newline
+    RET
+
+; ============================================================================
+; Error Message Strings
+; ============================================================================
+SECTION .data
+    heap_alloc_failed_msg:       db "Heap allocation failed at iteration ", 0
+    heap_write_failed_msg:       db "Heap write verification failed", 0
+    stack_mismatch_msg:          db "Stack value mismatch - expected ", 0
+    stack_mismatch_msg2:         db ", got ", 0
+    boundary_alloc_failed_msg:   db "Memory boundary allocation test failed", 0
+    boundary_range_failed_msg:   db "Memory allocation range validation failed", 0
+    boundary_overlap_failed_msg: db "Memory allocation overlap detected", 0
+    boundary_test_failed_msg:    db "Memory boundary test failed - only ", 0
+    boundary_test_failed_msg2:   db " out of 3 tests passed", 0
+    combined_alloc_failed_msg:   db "Combined stress allocation failed", 0
+    combined_mismatch_msg:       db "Combined stress stack mismatch", 0
+    combined_pattern_failed_msg: db "Combined stress pattern verification failed", 0
+    memory_stats_msg:            db "Memory Statistics:", 0
+    heap_used_msg:               db "Heap used: ", 0
+    stack_used_msg:              db "Stack used: ", 0
+    free_memory_msg:             db "Free memory: ", 0
+    bytes_msg:                   db " bytes", 0
+    tests_passed_msg:            db "Tests passed: ", 0
+    tests_out_of_4_msg:          db "/4", 0
+
+; ============================================================================
+; End of Program
+; ============================================================================

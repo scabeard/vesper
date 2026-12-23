@@ -1,0 +1,100 @@
+; ============================================================================
+; services/01_in_memory_webserver.vsp - In-Memory Web Server
+;
+; A REAL HTTP server running entirely inside the Vesper VM. The HTML page
+; lives in this program's .data section, so it exists only in the VM's 64KB
+; memory while the server runs - no file on any disk backs the site.
+;
+; Opcodes used (host-backed network range, 0xA6-0xA9 + classic range):
+;   socket_create v6, 0        allocate a virtual socket (protocol 0 = TCP)
+;   socket_bind   vX, 8080     bridge it to a REAL host port (0.0.0.0:8080)
+;   socket_listen vX           mark it passive (backlog 4)
+;   socket_accept vX           BLOCK until a browser connects -> client slot
+;   socket_recv   vX, [buf]    pull the HTTP request into VM memory
+;   socket_send   vX, [resp]   ship the response FROM VM memory
+;   socket_close  vX           close the client, free the slot
+;
+; Run it:  ./run_webserver.sh            (assembles, then starts the VM)
+;          ./run_webserver.sh 9090       (same, on another port)
+; Then browse to http://<this-vm-ip>:8080/ from any lab machine.
+; Expected console: banner, then one '.' per request served.
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    ; --- operator console banner (VM syscall 2: print string) ---
+    mov v0, 2
+    mov v1, banner
+    mov v2, 57
+    syscall
+
+    ; --- create + bind + listen on the real host port ---
+    socket_create v6, 0         ; v6 <- listener handle (TCP)
+    mov v5, v6
+    socket_bind v5, 8080        ; v5 <- 0 on success (0.0.0.0:8080)
+    jnz fail
+    mov v5, v6
+    socket_listen v5            ; v5 <- 0 on success
+    jnz fail
+
+serve_loop:
+    ; --- accept one browser connection (blocks the VM) ---
+    mov v5, v6
+    socket_accept v5            ; v5 <- client handle
+
+    ; --- read the request (same page no matter what was asked for) ---
+    mov v2, v5
+    mov v3, 512
+    socket_recv v2, [reqbuf]    ; v2 <- request byte count
+
+    ; --- answer straight from this program's own .data ---
+    mov v2, v5
+    mov v3, 966
+    socket_send v2, [response]  ; v2 <- bytes sent
+
+    mov v2, v5
+    socket_close v2             ; free the client slot
+
+    ; --- liveness dot on the operator console (VM syscall 1: print char) ---
+    mov v0, 1
+    mov v1, '.'
+    syscall
+    jmp serve_loop
+
+fail:
+    mov v0, 2
+    mov v1, errmsg
+    mov v2, 52
+    syscall
+    halt
+
+section .data
+banner   db "[vesper] in-memory web server listening - Ctrl+C to stop", 10
+errmsg   db "[vesper] socket setup failed (port busy?) - halting", 10
+reqbuf   db 512 dup(0)
+response db "HTTP/1.1 200 OK", 13, 10
+         db "Content-Type: text/html", 13, 10
+         db "Content-Length: 882", 13, 10
+         db "Connection: close", 13, 10
+         db 13, 10
+         db "<!DOCTYPE html>", 10
+         db "<html><head><title>Vesper In-Memory Server</title></head>", 10
+         db "<body bgcolor='#0b0e14' text='#c0caf5' link='#7aa2f7'>", 10
+         db "<center>", 10
+         db "<h1>Vesper ESP</h1>", 10
+         db "<h2>In-Memory Web Server</h2>", 10
+         db "<p>This page is served by a <b>.vsp program</b> executing inside the Vesper VM.<br>", 10
+         db "The HTML you are reading exists only in the VM's 64KB memory &mdash;<br>", 10
+         db "no file on any disk backs it.</p>", 10
+         db "<table border='1' cellpadding='6'>", 10
+         db "<tr><th colspan='2'>serving stack</th></tr>", 10
+         db "<tr><td>bytecode</td><td>custom ISA (79 opcodes)</td></tr>", 10
+         db "<tr><td>sockets</td><td>SOCKET_BIND / LISTEN / ACCEPT / RECV / SEND / CLOSE</td></tr>", 10
+         db "<tr><td>host bridge</td><td>os/services/vm_host_net.asm (raw syscalls)</td></tr>", 10
+         db "<tr><td>content</td><td>.data section of the running program</td></tr>", 10
+         db "</table>", 10
+         db "<p><small>vesper-esp modular runtime &middot; services/01_in_memory_webserver.vsp</small></p>", 10
+         db "</center>", 10
+         db "</body></html>"

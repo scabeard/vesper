@@ -1,0 +1,23 @@
+; ============================================================================
+; Example 03 - Countdown Loop: arithmetic + conditional branching
+;
+; Opcodes:  MOV_IMM 0x01, ADD_IMM 0x05, SUB_IMM 0x07, JNZ 0x18
+;
+; Key lesson: JNZ/JZ test FLAG_ZERO as left by the LAST arithmetic or logic
+; instruction. 'sub v0, 1' sets FLAG_ZERO exactly when v0 reaches 0, so the
+; pair 'sub / jnz' is the canonical loop - no CMP, no DEC needed.
+;
+; Expected result: VM halted.  V0 = 0, V1 = 35   (5 iterations of +7)
+; ============================================================================
+
+org 0x1000
+
+section .text
+start:
+    mov v0, 5                ; loop counter
+    mov v1, 0                ; accumulator
+loop:
+    add v1, 7                ; v1 += 7
+    sub v0, 1                ; v0 -= 1, FLAG_ZERO set when it hits 0
+    jnz loop                 ; repeat while the result was not zero
+    halt                     ; -> V0 = 0, V1 = 35
